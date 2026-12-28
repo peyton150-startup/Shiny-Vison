@@ -25,6 +25,9 @@ test("inspect route: fail closed and forward only valid input", async t => {
     sent = JSON.parse(options.body);
     if (mode === "rate") return new Response("", {status:429});
     if (mode === "reject") return new Response("private upstream detail", {status:400});
+    if (mode === "auth") return new Response("private upstream detail", {status:401});
+    if (mode === "server") return new Response("private upstream detail", {status:503});
+    if (mode === "malformed") return new Response("not JSON");
     if (mode === "error") throw Error("test-nvidia-key");
     return Response.json({choices:[{finish_reason:mode === "truncated" ? "length" : "stop", message:{content:"pencil: DETECTED"}}]});
   };
@@ -71,10 +74,18 @@ test("inspect route: fail closed and forward only valid input", async t => {
   });
   await t.test("upstream failure, rate limit, and truncation do not claim detection", async () => {
     mode = "rate"; assert.equal((await call()).status,429);
-    mode = "reject"; const rejected = await call(); assert.equal(rejected.status,502);
-    assert.doesNotMatch(await rejected.text(),/private upstream detail/);
-    mode = "error"; const failed = await call(); assert.equal(failed.status,502);
+    mode = "reject"; const rejected = await call(); assert.equal(rejected.status,424);
+    const error = await rejected.text();
+    assert.match(error,/NVIDIA rejected the request \(HTTP 400\)/);
+    assert.doesNotMatch(error,/private upstream detail/);
+    mode = "auth"; const auth = await call(); assert.equal(auth.status,424);
+    assert.match(await auth.text(),/HTTP 401.*API key and model access/);
+    mode = "server"; const server = await call(); assert.equal(server.status,424);
+    assert.match(await server.text(),/HTTP 503.*server error/);
+    mode = "malformed"; const malformed = await call(); assert.equal(malformed.status,424);
+    assert.match(await malformed.text(),/NVIDIA response failed/);
+    mode = "error"; const failed = await call(); assert.equal(failed.status,424);
     assert.doesNotMatch(await failed.text(),/test-nvidia-key/);
-    mode = "truncated"; assert.equal((await call()).status,502);
+    mode = "truncated"; assert.equal((await call()).status,424);
   });
 });

@@ -49,7 +49,9 @@ export default `<!doctype html>
         method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
         body:JSON.stringify({object,media,mime}), cache:"no-store"
       });
-      result.textContent = (response.ok ? "" : "HTTP "+response.status+": ") + await response.text();
+      const plain = response.headers.get("Content-Type")?.startsWith("text/plain");
+      result.textContent = (response.ok && plain ? "" : "HTTP "+response.status+": ") +
+        (plain ? await response.text() : "Unexpected server response. Check Convex logs.");
     } catch { result.textContent = "Could not complete the request. Try again."; }
     finally { button.disabled = false; }
   });

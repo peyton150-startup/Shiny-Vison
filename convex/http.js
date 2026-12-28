@@ -24,7 +24,10 @@ http.route({
   handler: httpActionGeneric(async (_ctx, request) => {
     const token = process.env.SHORTCUT_TOKEN;
     const key = process.env.NVIDIA_API_KEY;
-    if (!token || !key) return reply("Server not configured.", 503);
+    if (!token || !key) {
+      console.warn("Inspect: production configuration incomplete.");
+      return reply("Server not configured.", 503);
+    }
     if (request.headers.get("Authorization") !== "Bearer " + token)
       return reply("Unauthorized.", 401);
     if (!request.headers.get("Content-Type")?.includes("application/json"))
@@ -64,7 +67,9 @@ http.route({
       return reply("Expected a JPEG image.", 415);
 
     const type = mime === "video/mp4" ? "video_url" : "image_url";
+    let stage = "request";
     try {
+      console.info("Inspect: calling NVIDIA with " + mime + ", base64 length " + media.length);
       const response = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
         method: "POST",
         headers: {"Authorization": "Bearer " + key, "Content-Type": "application/json"},
@@ -80,13 +85,27 @@ http.route({
           ]
         })
       });
+      console.info("Inspect: NVIDIA HTTP " + response.status);
       if (response.status === 429) return reply("NVIDIA rate limit. Try again later.", 429);
-      if (!response.ok) return reply("NVIDIA rejected the request (HTTP " + response.status + "). Try a shorter clip or JPEG test.", 502);
+      // 424 identifies an upstream dependency failure without triggering the gateway's branded 502 page.
+      if (!response.ok) {
+        const hint = response.status === 401 || response.status === 403 ? "Check the production API key and model access." :
+          response.status === 404 ? "Check model availability." :
+          response.status >= 500 ? "NVIDIA is returning a server error. Try later." :
+          "Try a small JPEG; the provider may have rejected the media or request parameters.";
+        return reply("NVIDIA rejected the request (HTTP " + response.status + "). " + hint, 424);
+      }
+      stage = "response";
       const choice = (await response.json()).choices?.[0];
-      if (!choice?.message?.content?.trim() || choice.finish_reason === "length")
-        return reply("No complete model result. Try a shorter clip.", 502);
+      if (typeof choice?.message?.content !== "string" || !choice.message.content.trim() || choice.finish_reason === "length") {
+        console.warn("Inspect: incomplete or empty NVIDIA response.");
+        return reply("No complete model result. Try a shorter clip.", 424);
+      }
       return reply("AI observation (not verified):\n" + choice.message.content);
-    } catch { return reply("NVIDIA request failed. Try again later.", 502); }
+    } catch {
+      console.warn("Inspect: NVIDIA " + stage + " failed.");
+      return reply("NVIDIA " + stage + " failed. Check Convex logs.", 424);
+    }
   })
 });
 export default http;
