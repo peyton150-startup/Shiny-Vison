@@ -1,0 +1,25 @@
+name: Deploy Convex
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shiny-vison-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Deploy only to the Shiny Vision project
+        run: |
+          test -n "$CONVEX_DEPLOY_KEY" || { echo "Missing CONVEX_DEPLOY_KEY"; exit 1; }
+          npx convex deploy --cmd-url-env-var-name TARGET_CONVEX_URL --cmd 'test "$TARGET_CONVEX_URL" = "https://charming-mastiff-638.convex.cloud" || { echo "Wrong Convex deployment; stopping."; exit 1; }'
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}

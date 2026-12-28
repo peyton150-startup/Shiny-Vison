@@ -1,1 +1,58 @@
-# Shiny-Vison
+# Shiny Vision — iPhone prototype
+
+One Convex HTTP endpoint, an Apple Shortcut for the UI, and NVIDIA Nemotron 3.5 Super VL 120B-A12B for all inference. No database, frontend, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
+
+**Endpoint:** https://charming-mastiff-638.convex.site/inspect
+
+## 1. Configure Convex (once, on your phone)
+
+Open the new project in [Convex Dashboard](https://dashboard.convex.dev/). Select its intended deployment (charming-mastiff-638), then Settings → Environment Variables:
+
+- `NVIDIA_API_KEY`: your existing NVIDIA API key.
+- `SHORTCUT_TOKEN`: a fresh random token generated in your password manager (at least 32 random characters). Save it privately; you will enter it on your iPhone.
+
+Under deployment Settings → Deploy Keys, generate a key specifically for this deployment with **deployment:deploy** permission. Do not share it or paste it into a chat. Add it as a repository Actions secret named `CONVEX_DEPLOY_KEY` in [GitHub settings](https://github.com/peyton150-startup/Shiny-Vison/settings/secrets/actions).
+
+Open [GitHub Actions](https://github.com/peyton150-startup/Shiny-Vison/actions), select **Deploy Convex**, and use **Run workflow** on main. The workflow runs the mocked tests before deployment. It only runs manually and does not deploy other projects.
+
+## 2. Create the iPhone Shortcut
+
+In Apple Shortcuts, create a shortcut named **Shiny Vision**. Add these actions in order:
+
+1. **Select Photos** — choose one short video (start with 5–10 seconds).
+2. **Encode Media** — audio-only off, choose 480p or a smaller size. The resulting container must be MP4-family, not QuickTime MOV.
+3. **Base64 Encode** — input the encoded media; set line breaks to None.
+4. **Ask for Input** — Text; prompt "What object should I find?"
+5. **Get Contents of URL** — URL `https://charming-mastiff-638.convex.site/inspect`. Tap the disclosure arrow for these options:
+   - Method: POST.
+   - Header `Authorization`: `Bearer <your SHORTCUT_TOKEN>` (replace the placeholder; do not use the NVIDIA key here).
+   - Request Body: JSON.
+   - Text field `object`: magic variable from Ask for Input.
+   - Text field `media`: magic variable from Base64 Encode.
+   - Text field `mime`: literal `video/mp4`.
+6. **Show Result** — input the contents of URL from the prior action.
+
+Keep the shortcut private since its token authorizes model calls. You can add it to your Home Screen. Use Wi-Fi for the first test.
+
+## 3. Test
+
+Film a pencil beside a pen for 5–10 seconds (do not include sensitive items). Run the shortcut, choose the clip and enter "pencil". Then film the same desk without the pencil and repeat.
+
+The backend requests DETECTED, NOT OBSERVED or UNCERTAIN plus visual evidence. No detection result automatically updates inventories. NOT OBSERVED is **not** proof of absence.
+
+If the upload exceeds 3 MiB, shorten it or reduce the resolution. If the encoded clip is rejected as MOV, try exporting an actual MP4. An M4V file can be an MP4-family container; the endpoint checks the container header rather than the filename.
+
+If the NVIDIA hosted endpoint rejects native video, duplicate the shortcut for the photo smoke test: select a photo, use **Convert Image** to JPEG instead of Encode Media, and change mime to `image/jpeg`. Keep the remaining actions the same. This distinguishes image inference working from video support limitations. Do not infer video support from a successful JPEG test.
+
+The NVIDIA model advertises text, image and video support. Native MP4 request syntax is documented for NIM, but the free hosted endpoint's exact video limits and acceptance remain unverified until the live test. HTTP 429 indicates an upstream rate limit. No automatic retries or media persistence.
+
+## Development
+
+- `convex/http.js` is the sole runtime source file.
+- `npm ci`, `npm test` run the mocked route tests (no real API key or live inference).
+- GitHub Actions deploys only when manually dispatched.
+- The access token and API key exist only in configured secret stores, not source files.
+- Request size is capped (~3 MiB of raw media), headers and media type checked, and upstream errors reported without leaking provider response details.
+- The model response remains unverified natural-language output. Production inventory requires validation and human review.
+
+References: [Convex HTTP actions](https://docs.convex.dev/functions/http-actions) · [Convex deploy keys](https://docs.convex.dev/cli/deploy-key-types) · [Apple Shortcuts API requests](https://support.apple.com/guide/shortcuts/apd58d46713f/ios) · [NVIDIA model](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b).

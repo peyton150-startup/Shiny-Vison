@@ -1,0 +1,7 @@
+{
+  "name": "shiny-vison",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test", "deploy": "convex deploy"},
+  "dependencies": {"convex": "1.52.0"}
+}
