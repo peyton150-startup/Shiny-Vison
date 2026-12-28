@@ -47,9 +47,37 @@ export default `<!doctype html>
       });
       const response = await fetch("/inspect", {
         method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
-        body:JSON.stringify({object,media,mime}), cache:"no-store"
+        body:JSON.stringify({object,media,mime,stream:true}), cache:"no-store"
       });
-      const plain = response.headers.get("Content-Type")?.startsWith("text/plain");
+      const contentType = response.headers.get("Content-Type") || "";
+      if (response.ok && contentType.startsWith("application/x-ndjson")) {
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let pending = "", output = "", complete = false;
+        result.textContent = "Waiting for NVIDIA to generate an answer…";
+        try {
+          while (!complete) {
+            const {done,value} = await reader.read();
+            pending += done ? decoder.decode() : decoder.decode(value,{stream:true});
+            const lines = pending.split("\\n");
+            pending = lines.pop();
+            for (const line of lines) {
+              const event = JSON.parse(line);
+              if (event.error) throw Error("Incomplete");
+              if (typeof event.text === "string") {
+                output += event.text;
+                result.textContent = "AI observation (streaming; not verified):\\n" + output;
+              }
+              if (event.done === true) { complete = true; break; }
+            }
+            if (done) break;
+          }
+          if (!complete || !output.trim()) throw Error("Incomplete");
+          result.textContent = "AI observation (not verified):\\n" + output;
+        } catch { result.textContent = "Incomplete model response. Try again."; }
+        finally { await reader.cancel().catch(() => {}); }
+        return;
+      }
+      const plain = contentType.startsWith("text/plain");
       result.textContent = (response.ok && plain ? "" : "HTTP "+response.status+": ") +
         (plain ? await response.text() : "Unexpected server response. Check Convex logs.");
     } catch { result.textContent = "Could not complete the request. Try again."; }

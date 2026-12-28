@@ -16,25 +16,28 @@ test("browser form serves HTML and calls the existing protected API", async () =
     file:{files:[{name:"desk.mp4",type:"video/mp4",size:12}]},
     object:{value:" pencil "}, token:{value:" test-token "}, result
   };
-  let submit, sent, calls = 0, gateway = false;
+  let submit, sent, calls = 0, mode = "stream";
   const form = {querySelector:()=>button,addEventListener:(_,fn)=>{submit=fn;}};
   vm.runInNewContext(html.match(/<script>([\s\S]+)<\/script>/)[1], {
-    document:{getElementById:id=>fields[id],querySelector:()=>form},
+    document:{getElementById:id=>fields[id],querySelector:()=>form}, TextDecoder,
     FileReader:class {readAsDataURL(){this.result="data:video/mp4;base64,AAAA";this.onload();}},
-    fetch:async (url,options)=>{calls++;sent={url,options};return gateway ? new Response("<html>Bad gateway</html>", {status:502, headers:{"Content-Type":"text/html"}}) : new Response("AI observation (not verified): pencil");}
+    fetch:async (url,options)=>{calls++;sent={url,options};return mode === "gateway" ? new Response("<html>Bad gateway</html>", {status:502, headers:{"Content-Type":"text/html"}}) : new Response(JSON.stringify({text:"pencil: DETECTED"})+"\n"+(mode === "cut" ? "" : JSON.stringify({done:true})+"\n"),{headers:{"Content-Type":"application/x-ndjson"}});}
   });
   await submit({preventDefault(){}});
   assert.equal(sent.url,"/inspect");
   assert.equal(sent.options.headers.Authorization,"Bearer test-token");
-  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"video/mp4"});
+  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"video/mp4",stream:true});
   assert.match(result.textContent,/AI observation/);
   assert.equal(button.disabled,false);
-  gateway = true;
+  mode = "cut";
+  await submit({preventDefault(){}});
+  assert.equal(result.textContent,"Incomplete model response. Try again.");
+  mode = "gateway";
   await submit({preventDefault(){}});
   assert.equal(result.textContent,"HTTP 502: Unexpected server response. Check Convex logs.");
   assert.equal(button.disabled,false);
   fields.file.files[0].size = 3*1024*1024+1;
   await submit({preventDefault(){}});
-  assert.equal(calls,2);
+  assert.equal(calls,3);
   assert.match(result.textContent,/3 MiB/);
 });

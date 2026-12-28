@@ -17,13 +17,14 @@ test("inspect route: fail closed and forward only valid input", async t => {
   const oldToken = process.env.SHORTCUT_TOKEN, oldKey = process.env.NVIDIA_API_KEY;
   process.env.SHORTCUT_TOKEN = token;
   process.env.NVIDIA_API_KEY = "test-nvidia-key";
-  let calls = 0, sent, mode = "ok";
+  let calls = 0, sent, mode = "ok", upstream;
   globalThis.fetch = async (url, options) => {
     calls++;
     assert.equal(url, "https://integrate.api.nvidia.com/v1/chat/completions");
     assert.equal(options.headers.Authorization, "Bearer test-nvidia-key");
-    assert.equal(options.headers.Accept, "application/json");
     sent = JSON.parse(options.body);
+    assert.equal(options.headers.Accept, sent.stream ? "text/event-stream" : "application/json");
+    if (mode === "stream") return new Response(new ReadableStream({start(c){upstream=c;}}), {headers:{"Content-Type":"text/event-stream"}});
     if (mode === "rate") return new Response("", {status:429});
     if (mode === "reject") return new Response("private upstream detail", {status:400});
     if (mode === "auth") return new Response("private upstream detail", {status:401});
@@ -66,10 +67,10 @@ test("inspect route: fail closed and forward only valid input", async t => {
     const response = await call();
     assert.equal(response.status,200);
     assert.match(await response.text(), /pencil: DETECTED/);
-    assert.equal(sent.model,"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning");
-    assert.equal(sent.reasoning_budget,512);
+    assert.equal(sent.model,"nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.equal(sent.reasoning_budget,undefined);
     assert.equal(sent.stream,false);
-    assert.equal(sent.chat_template_kwargs,undefined);
+    assert.deepEqual(sent.chat_template_kwargs,{enable_thinking:false});
     assert.equal(sent.messages[1].content[1].video_url.url,"data:video/mp4;base64,"+mp4);
     assert.equal(calls,1);
   });
@@ -94,5 +95,30 @@ test("inspect route: fail closed and forward only valid input", async t => {
     mode = "error"; const failed = await call(); assert.equal(failed.status,424);
     assert.doesNotMatch(await failed.text(),/test-nvidia-key/);
     mode = "truncated"; assert.equal((await call()).status,424);
+  });
+  await t.test("stream relays answer chunks before completion, not reasoning", {timeout:3000}, async () => {
+    mode = "stream";
+    const res = await call({object:"pencil", media:jpeg, mime:"image/jpeg", stream:true});
+    assert.match(res.headers.get("Content-Type"), /application\/x-ndjson/);
+    assert.equal(sent.stream,true);
+    const reader = res.body.getReader(), encoder = new TextEncoder(), decoder = new TextDecoder();
+    const packet = 'data: {"choices":[{"delta":{"reasoning_content":"private trace"},"finish_reason":null}]}\r\n\r\n' +
+      'data: {"choices":[{"delta":{"content":"pencil: "},"finish_reason":null}]}\n\n';
+    upstream.enqueue(encoder.encode(packet.slice(0,25)));
+    upstream.enqueue(encoder.encode(packet.slice(25)));
+    assert.deepEqual(JSON.parse(decoder.decode((await reader.read()).value)),{text:"pencil: "});
+    upstream.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"DETECTED"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'));
+    assert.deepEqual(JSON.parse(decoder.decode((await reader.read()).value)),{text:"DETECTED"});
+    assert.deepEqual(JSON.parse(decoder.decode((await reader.read()).value)),{done:true});
+    assert.equal((await reader.read()).done,true);
+  });
+  await t.test("stream without successful termination returns incomplete, not success", async () => {
+    mode = "stream";
+    const res = await call({object:"pencil", media:mp4,stream:true});
+    upstream.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'));
+    upstream.close();
+    const body = await res.text();
+    assert.match(body,/Incomplete model response/);
+    assert.doesNotMatch(body,/"done":true|partial/);
   });
 });
