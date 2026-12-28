@@ -22,11 +22,13 @@ test("inspect route: fail closed and forward only valid input", async t => {
     calls++;
     assert.equal(url, "https://integrate.api.nvidia.com/v1/chat/completions");
     assert.equal(options.headers.Authorization, "Bearer test-nvidia-key");
+    assert.equal(options.headers.Accept, "application/json");
     sent = JSON.parse(options.body);
     if (mode === "rate") return new Response("", {status:429});
     if (mode === "reject") return new Response("private upstream detail", {status:400});
     if (mode === "auth") return new Response("private upstream detail", {status:401});
     if (mode === "server") return new Response("private upstream detail", {status:503});
+    if (mode === "screening") return Response.json({error:{message:"content safety screening is temporarily unavailable"}}, {status:503});
     if (mode === "malformed") return new Response("not JSON");
     if (mode === "error") throw Error("test-nvidia-key");
     return Response.json({choices:[{finish_reason:mode === "truncated" ? "length" : "stop", message:{content:"pencil: DETECTED"}}]});
@@ -64,7 +66,10 @@ test("inspect route: fail closed and forward only valid input", async t => {
     const response = await call();
     assert.equal(response.status,200);
     assert.match(await response.text(), /pencil: DETECTED/);
-    assert.equal(sent.model,"nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.equal(sent.model,"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning");
+    assert.equal(sent.reasoning_budget,512);
+    assert.equal(sent.stream,false);
+    assert.equal(sent.chat_template_kwargs,undefined);
     assert.equal(sent.messages[1].content[1].video_url.url,"data:video/mp4;base64,"+mp4);
     assert.equal(calls,1);
   });
@@ -82,6 +87,8 @@ test("inspect route: fail closed and forward only valid input", async t => {
     assert.match(await auth.text(),/HTTP 401.*API key and model access/);
     mode = "server"; const server = await call(); assert.equal(server.status,424);
     assert.match(await server.text(),/HTTP 503.*server error/);
+    mode = "screening"; const screening = await call(); assert.equal(screening.status,424);
+    assert.match(await screening.text(),/screening service temporarily unavailable/);
     mode = "malformed"; const malformed = await call(); assert.equal(malformed.status,424);
     assert.match(await malformed.text(),/NVIDIA response failed/);
     mode = "error"; const failed = await call(); assert.equal(failed.status,424);
