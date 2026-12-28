@@ -2,11 +2,11 @@
 
 One Convex HTTP endpoint, an Apple Shortcut for the UI, and NVIDIA Nemotron 3.5 Super VL 120B-A12B for all inference. No database, frontend, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
 
-**Endpoint:** https://charming-mastiff-638.convex.site/inspect
+**Endpoint:** https://utmost-mongoose-65.convex.site/inspect
 
 ## 1. Configure Convex (once, on your phone)
 
-Open the new project in [Convex Dashboard](https://dashboard.convex.dev/). Select its intended deployment (charming-mastiff-638), then Settings → Environment Variables:
+Open the new project in [Convex Dashboard](https://dashboard.convex.dev/). Select its intended deployment (utmost-mongoose-65), then Settings → Environment Variables:
 
 - `NVIDIA_API_KEY`: your existing NVIDIA API key.
 - `SHORTCUT_TOKEN`: a fresh random token generated in your password manager (at least 32 random characters). Save it privately; you will enter it on your iPhone.
@@ -23,7 +23,7 @@ In Apple Shortcuts, create a shortcut named **Shiny Vision**. Add these actions 
 2. **Encode Media** — audio-only off, choose 480p or a smaller size. The resulting container must be MP4-family, not QuickTime MOV.
 3. **Base64 Encode** — input the encoded media; set line breaks to None.
 4. **Ask for Input** — Text; prompt "What object should I find?"
-5. **Get Contents of URL** — URL `https://charming-mastiff-638.convex.site/inspect`. Tap the disclosure arrow for these options:
+5. **Get Contents of URL** — URL `https://utmost-mongoose-65.convex.site/inspect`. Tap the disclosure arrow for these options:
    - Method: POST.
    - Header `Authorization`: `Bearer <your SHORTCUT_TOKEN>` (replace the placeholder; do not use the NVIDIA key here).
    - Request Body: JSON.
