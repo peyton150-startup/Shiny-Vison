@@ -1,0 +1,57 @@
+export default `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shiny Vision</title>
+<style>
+  *{box-sizing:border-box}
+  body{font:16px system-ui,sans-serif;background:#f4f5f7;color:#17212b;margin:0;padding:32px 16px}
+  main{max-width:520px;margin:5vh auto;background:white;padding:28px;border:1px solid #dfe3e8;border-radius:12px}
+  h1{margin:0 0 24px;font-size:26px}
+  label{display:block;margin:16px 0;font-weight:600}
+  input,button{display:block;width:100%;margin-top:8px;padding:12px;font:inherit;border:1px solid #bbc3cd;border-radius:6px}
+  small{color:#546273;font-weight:400}
+  button{background:#183a58;color:white;cursor:pointer;border:0;font-weight:600}
+  button:disabled{opacity:.6;cursor:wait}
+  pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:20px 0 0}
+</style>
+<main>
+  <h1>Shiny Vision</h1>
+  <form method="post">
+    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>MP4 or JPEG, up to 3 MiB</small></label>
+    <label>Object to find<input id="object" placeholder="Pencil" maxlength="500" required></label>
+    <label>Access token<input id="token" type="password" autocomplete="off" required></label>
+    <button>Analyze</button>
+  </form>
+  <pre id="result" role="status" aria-live="polite"></pre>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  const form = document.querySelector("form"), button = form.querySelector("button"), result = get("result");
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const file = get("file").files[0], object = get("object").value.trim(), token = get("token").value.trim();
+    if (!file || !object || !token) { result.textContent = "Choose a file and enter an object and access token."; return; }
+    const mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
+    if (!["video/mp4","image/jpeg"].includes(mime)) { result.textContent = "Use an MP4 video or JPEG photo."; return; }
+    if (!file.size || file.size > 3 * 1024 * 1024) { result.textContent = "Choose a nonempty file under 3 MiB."; return; }
+    button.disabled = true;
+    result.textContent = "Analyzing…";
+    try {
+      const media = await new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reader.onabort = reject;
+        reader.readAsDataURL(file);
+      });
+      const response = await fetch("/inspect", {
+        method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
+        body:JSON.stringify({object,media,mime}), cache:"no-store"
+      });
+      result.textContent = (response.ok ? "" : "HTTP "+response.status+": ") + await response.text();
+    } catch { result.textContent = "Could not complete the request. Try again."; }
+    finally { button.disabled = false; }
+  });
+</script>
+</html>`;

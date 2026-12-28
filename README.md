@@ -1,8 +1,16 @@
-# Shiny Vision — iPhone prototype
+# Shiny Vision — laptop and iPhone prototype
 
-One Convex HTTP endpoint, an Apple Shortcut for the UI, and NVIDIA Nemotron 3.5 Super VL 120B-A12B for all inference. No database, frontend, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
+One Convex HTTP API, a minimal browser page and optional Apple Shortcut, and NVIDIA Nemotron 3.5 Super VL 120B-A12B for all inference. No database, separate frontend hosting, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
 
 **Endpoint:** https://utmost-mongoose-65.convex.site/inspect
+
+**Browser page:** https://utmost-mongoose-65.convex.site/ (available after deployment).
+
+## Laptop
+
+Open the browser page, choose a short MP4 or JPEG (up to 3 MiB), type the object to find, and enter your existing `SHORTCUT_TOKEN`. Press Analyze. The NVIDIA API key remains in Convex. The page uses the same /inspect endpoint as the shortcut and needs no separate frontend server or installation.
+
+To deploy manually from a laptop without GitHub Actions, clone this repository (or pull the latest main), run `npm ci` and `npm test`, then run `npx convex dev --once` and sign in, selecting the existing Shiny Vision project (not Shiny's other backend). Confirm the project in the dashboard before running `npx convex deploy --dry-run`, then `npx convex deploy` only when the CLI shows the intended production deployment, utmost-mongoose-65. Ensure both environment variables below are set on production. Once deployed, neither laptop nor iPhone needs to remain online for the cloud server to be available.
 
 ## 1. Configure Convex (once, on your phone)
 
@@ -48,7 +56,7 @@ The NVIDIA model advertises text, image and video support. Native MP4 request sy
 
 ## Development
 
-- `convex/http.js` is the sole runtime source file.
+- `convex/http.js` provides both routes; `convex/frontend.js` contains the single HTML page (no framework or separate hosting).
 - `npm ci`, `npm test` run the mocked route tests (no real API key or live inference).
 - GitHub Actions deploys only when manually dispatched.
 - The access token and API key exist only in configured secret stores, not source files.

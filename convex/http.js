@@ -1,10 +1,22 @@
 import { httpRouter, httpActionGeneric } from "convex/server";
+import page from "./frontend.js";
 
 const http = httpRouter();
 const MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 const MAX_BODY = 4_300_000; // ~3 MiB of raw media after base64 encoding
 const reply = (text, status = 200) => new Response(text, {
   status, headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}
+});
+
+http.route({
+  path: "/", method: "GET",
+  handler: httpActionGeneric(async () => new Response(page, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+    }
+  }))
 });
 
 http.route({
