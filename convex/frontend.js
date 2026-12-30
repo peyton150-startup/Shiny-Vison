@@ -18,7 +18,7 @@ export default `<!doctype html>
 <main>
   <h1>Shiny Vision</h1>
   <form method="post">
-    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>MP4 or JPEG, up to 3 MiB</small></label>
+    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>JPEG (Cohere) or MP4 (NVIDIA), up to 3 MiB</small></label>
     <label>Object to find<input id="object" placeholder="Pencil" maxlength="500" required></label>
     <label>Access token<input id="token" type="password" autocomplete="off" required></label>
     <button>Analyze</button>
@@ -53,7 +53,7 @@ export default `<!doctype html>
       if (response.ok && contentType.startsWith("application/x-ndjson")) {
         const reader = response.body.getReader(), decoder = new TextDecoder();
         let pending = "", output = "", complete = false;
-        result.textContent = "Waiting for NVIDIA to generate an answer…";
+        result.textContent = "Waiting for the model to generate an answer…";
         try {
           while (!complete) {
             const {done,value} = await reader.read();

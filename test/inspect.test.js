@@ -74,10 +74,6 @@ test("inspect route: fail closed and forward only valid input", async t => {
     assert.equal(sent.messages[1].content[1].video_url.url,"data:video/mp4;base64,"+mp4);
     assert.equal(calls,1);
   });
-  await t.test("JPEG fallback", async () => {
-    assert.equal((await call({object:"pencil",media:jpeg,mime:"image/jpeg"})).status,200);
-    assert.equal(sent.messages[1].content[1].image_url.url,"data:image/jpeg;base64,"+jpeg);
-  });
   await t.test("upstream failure, rate limit, and truncation do not claim detection", async () => {
     mode = "rate"; assert.equal((await call()).status,429);
     mode = "reject"; const rejected = await call(); assert.equal(rejected.status,424);
@@ -98,7 +94,7 @@ test("inspect route: fail closed and forward only valid input", async t => {
   });
   await t.test("stream relays answer chunks before completion, not reasoning", {timeout:3000}, async () => {
     mode = "stream";
-    const res = await call({object:"pencil", media:jpeg, mime:"image/jpeg", stream:true});
+    const res = await call({object:"pencil", media:mp4, mime:"video/mp4", stream:true});
     assert.match(res.headers.get("Content-Type"), /application\/x-ndjson/);
     assert.equal(sent.stream,true);
     const reader = res.body.getReader(), encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -120,5 +116,84 @@ test("inspect route: fail closed and forward only valid input", async t => {
     const body = await res.text();
     assert.match(body,/Incomplete model response/);
     assert.doesNotMatch(body,/"done":true|partial/);
+  });
+});
+
+test("Cohere Command A+ photo route", async t => {
+  const original = globalThis.fetch;
+  const old = Object.fromEntries(["SHORTCUT_TOKEN","COHERE_API_KEY","NVIDIA_API_KEY"].map(k=>[k,process.env[k]]));
+  process.env.SHORTCUT_TOKEN = token;
+  process.env.COHERE_API_KEY = "test-cohere-key";
+  delete process.env.NVIDIA_API_KEY;
+  const photo = (stream = false) => ({object:"pencil",media:jpeg,mime:"image/jpeg",stream});
+  let calls = 0, sent, mode = "ok";
+  const sse = (...events) => new Response(events.map(event => "event: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n").join(""),
+    {headers:{"Content-Type":"text/event-stream"}});
+  const start = (index,type="text")=>({type:"content-start",index,delta:{message:{content:{type,text:""}}}});
+  const delta = (index,text)=>({type:"content-delta",index,delta:{message:{content:{text}}}});
+  const end = finish_reason=>({type:"message-end",delta:{finish_reason}});
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.equal(url,"https://api.cohere.com/v2/chat");
+    assert.equal(options.headers.Authorization,"Bearer test-cohere-key");
+    sent = JSON.parse(options.body);
+    assert.equal(sent.model,"command-a-plus-05-2026");
+    assert.deepEqual(sent.thinking,{type:"disabled"});
+    assert.equal(sent.chat_template_kwargs,undefined);
+    assert.equal(sent.messages[1].content[1].image_url.url,"data:image/jpeg;base64,"+jpeg);
+    if (mode === "rate") return new Response("",{status:429});
+    if (mode === "auth") return new Response("secret provider detail",{status:403});
+    if (mode === "missing") return new Response("secret provider detail",{status:404});
+    if (mode === "error") throw Error("test-cohere-key");
+    if (mode === "stream") return sse(start(0,"thinking"),delta(0,"private trace"),start(1),delta(1,"pencil: "),delta(1,"DETECTED"),end("COMPLETE"));
+    if (mode === "cut") return sse(start(0),delta(0,"partial"),end("MAX_TOKENS"));
+    if (mode === "early") return sse(start(0),delta(0,"partial"));
+    if (mode === "empty") return Response.json({finish_reason:"COMPLETE",message:{content:[{type:"thinking",text:"private trace"}]}});
+    return Response.json({finish_reason:mode === "truncated" ? "MAX_TOKENS" : "COMPLETE",
+      message:{content:[{type:"thinking",text:"private trace"},{type:"text",text:"pencil: DETECTED"}]}});
+  };
+  t.after(() => {
+    globalThis.fetch = original;
+    for (const [k,v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  await t.test("credentials are isolated and no video is sent to Cohere", async () => {
+    assert.equal((await call(photo(),"wrong")).status,401);
+    assert.equal((await call()).status,503);
+    delete process.env.COHERE_API_KEY;
+    assert.equal((await call(photo())).status,503);
+    process.env.COHERE_API_KEY = "test-cohere-key";
+    assert.equal(calls,0);
+  });
+  await t.test("photo works without NVIDIA and returns only completed answer text", async () => {
+    const res = await call(photo());
+    assert.equal(res.status,200);
+    assert.equal(await res.text(),"AI observation (not verified):\npencil: DETECTED");
+    assert.equal(sent.stream,false);
+    assert.equal(calls,1);
+  });
+  await t.test("Cohere rate, auth, model availability, network and incomplete responses fail closed", async () => {
+    mode = "rate"; assert.equal((await call(photo())).status,429);
+    mode = "auth"; const auth = await call(photo()); assert.equal(auth.status,424); assert.match(await auth.text(),/Cohere.*403/);
+    mode = "missing"; const missing = await call(photo()); assert.equal(missing.status,424);
+    const error = await missing.text(); assert.match(error,/Cohere.*404/); assert.doesNotMatch(error,/secret provider detail/);
+    mode = "error"; const failed = await call(photo()); assert.equal(failed.status,424); assert.doesNotMatch(await failed.text(),/test-cohere-key/);
+    mode = "truncated"; assert.equal((await call(photo())).status,424);
+    mode = "empty"; assert.equal((await call(photo())).status,424);
+  });
+  await t.test("native Cohere streaming emits only answer text with an explicit completion", async () => {
+    mode = "stream";
+    const res = await call(photo(true));
+    assert.match(res.headers.get("Content-Type"),/application\/x-ndjson/);
+    const events = (await res.text()).trim().split("\n").map(JSON.parse);
+    assert.deepEqual(events,[{text:"pencil: "},{text:"DETECTED"},{done:true}]);
+    assert.equal(sent.stream,true);
+  });
+  await t.test("Cohere truncated or interrupted streams never claim completion", async () => {
+    for (mode of ["cut","early"]) {
+      const res = await call(photo(true));
+      const body = await res.text();
+      assert.match(body,/Incomplete model response/);
+      assert.doesNotMatch(body,/"done":true/);
+    }
   });
 });
