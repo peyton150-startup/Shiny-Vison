@@ -74,6 +74,12 @@ test("inspect route: fail closed and forward only valid input", async t => {
     assert.equal(sent.messages[1].content[1].video_url.url,"data:video/mp4;base64,"+mp4);
     assert.equal(calls,1);
   });
+  await t.test("explicit NVIDIA selection accepts JPEG", async () => {
+    const res = await call({object:"pencil",media:jpeg,mime:"image/jpeg",provider:"nvidia"});
+    assert.equal(res.status,200);
+    assert.equal(sent.model,"nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.equal(sent.messages[1].content[1].image_url.url,"data:image/jpeg;base64,"+jpeg);
+  });
   await t.test("upstream failure, rate limit, and truncation do not claim detection", async () => {
     mode = "rate"; assert.equal((await call()).status,429);
     mode = "reject"; const rejected = await call(); assert.equal(rejected.status,424);
@@ -159,6 +165,8 @@ test("Cohere Command A+ photo route", async t => {
   await t.test("credentials are isolated and no video is sent to Cohere", async () => {
     assert.equal((await call(photo(),"wrong")).status,401);
     assert.equal((await call()).status,503);
+    assert.equal((await call({object:"pencil",media:mp4,provider:"cohere"})).status,415);
+    assert.equal((await call({...photo(),provider:"unknown"})).status,400);
     delete process.env.COHERE_API_KEY;
     assert.equal((await call(photo())).status,503);
     process.env.COHERE_API_KEY = "test-cohere-key";
@@ -196,4 +204,53 @@ test("Cohere Command A+ photo route", async t => {
       assert.doesNotMatch(body,/"done":true/);
     }
   });
+});
+
+test("Ministral 14B requires explicit selection and its own key", async t => {
+  const original = globalThis.fetch;
+  const old = Object.fromEntries(["SHORTCUT_TOKEN","COHERE_API_KEY","NVIDIA_API_KEY","MISTRAL_API_KEY"].map(k => [k,process.env[k]]));
+  process.env.SHORTCUT_TOKEN = token;
+  delete process.env.COHERE_API_KEY;
+  delete process.env.NVIDIA_API_KEY;
+  process.env.MISTRAL_API_KEY = "test-mistral-key";
+  const photo = {object:"pencil",media:jpeg,mime:"image/jpeg",provider:"mistral"};
+  let calls = 0, mode = "ok";
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.equal(url,"https://api.mistral.ai/v1/chat/completions");
+    assert.equal(options.headers.Authorization,"Bearer test-mistral-key");
+    const sent = JSON.parse(options.body);
+    assert.equal(sent.model,"ministral-14b-latest");
+    assert.equal(sent.chat_template_kwargs,undefined);
+    assert.equal(sent.thinking,undefined);
+    assert.equal(sent.messages[1].content[1].image_url,"data:image/jpeg;base64,"+jpeg);
+    if (mode === "billing") return new Response("private billing detail",{status:402});
+    if (mode === "stream") return new Response('data: {"choices":[{"delta":{"content":[{"type":"thinking","text":"private reasoning"},{"type":"text","text":"pencil: DETECTED"}]},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',{headers:{"Content-Type":"text/event-stream"}});
+    return Response.json({choices:[{message:{content:"pencil: DETECTED"},finish_reason:"stop"}]});
+  };
+  t.after(() => {
+    globalThis.fetch = original;
+    for (const [k,v] of Object.entries(old)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  });
+  assert.equal((await call({...photo,provider:"auto"})).status,503);
+  assert.equal((await call({...photo,provider:"cohere"})).status,503);
+  assert.equal((await call({...photo,provider:"nvidia"})).status,503);
+  assert.equal((await call({object:"pencil",media:mp4,provider:"mistral"})).status,415);
+  assert.equal((await call(photo,"wrong")).status,401);
+  assert.equal(calls,0);
+  const res = await call(photo);
+  assert.equal(res.status,200);
+  assert.equal(await res.text(),"AI observation (not verified):\npencil: DETECTED");
+  mode = "stream";
+  const streamed = await call({...photo,stream:true});
+  assert.deepEqual((await streamed.text()).trim().split("\n").map(JSON.parse),[{text:"pencil: DETECTED"},{done:true}]);
+  mode = "billing";
+  const payment = await call(photo);
+  assert.equal(payment.status,424);
+  const message = await payment.text();
+  assert.match(message,/Mistral.*402.*paid plan/);
+  assert.doesNotMatch(message,/private billing detail/);
+  delete process.env.MISTRAL_API_KEY;
+  assert.equal((await call(photo)).status,503);
+  assert.equal(calls,3);
 });

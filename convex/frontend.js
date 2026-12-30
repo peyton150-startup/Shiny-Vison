@@ -9,7 +9,7 @@ export default `<!doctype html>
   main{max-width:520px;margin:5vh auto;background:white;padding:28px;border:1px solid #dfe3e8;border-radius:12px}
   h1{margin:0 0 24px;font-size:26px}
   label{display:block;margin:16px 0;font-weight:600}
-  input,button{display:block;width:100%;margin-top:8px;padding:12px;font:inherit;border:1px solid #bbc3cd;border-radius:6px}
+  input,select,button{display:block;width:100%;margin-top:8px;padding:12px;font:inherit;border:1px solid #bbc3cd;border-radius:6px}
   small{color:#546273;font-weight:400}
   button{background:#183a58;color:white;cursor:pointer;border:0;font-weight:600}
   button:disabled{opacity:.6;cursor:wait}
@@ -18,7 +18,13 @@ export default `<!doctype html>
 <main>
   <h1>Shiny Vision</h1>
   <form method="post">
-    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>JPEG (Cohere) or MP4 (NVIDIA), up to 3 MiB</small></label>
+    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>MP4 or JPEG, up to 3 MiB</small></label>
+    <label>Vision model<select id="provider">
+      <option value="auto">Auto — Cohere photos / Nemotron video</option>
+      <option value="nvidia">Nemotron 3.5 Super VL 120B</option>
+      <option value="cohere">Cohere Command A+ 218B</option>
+      <option value="mistral">Ministral 3 14B (may incur charges)</option>
+    </select><small>MP4 requires Nemotron. Cohere and Mistral support JPEG only.</small></label>
     <label>Object to find<input id="object" placeholder="Pencil" maxlength="500" required></label>
     <label>Access token<input id="token" type="password" autocomplete="off" required></label>
     <button>Analyze</button>
@@ -31,10 +37,11 @@ export default `<!doctype html>
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (button.disabled) return;
-    const file = get("file").files[0], object = get("object").value.trim(), token = get("token").value.trim();
+    const file = get("file").files[0], object = get("object").value.trim(), token = get("token").value.trim(), provider = get("provider").value;
     if (!file || !object || !token) { result.textContent = "Choose a file and enter an object and access token."; return; }
     const mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
     if (!["video/mp4","image/jpeg"].includes(mime)) { result.textContent = "Use an MP4 video or JPEG photo."; return; }
+    if (mime === "video/mp4" && ["cohere","mistral"].includes(provider)) { result.textContent = "Choose Nemotron for MP4, or upload a JPEG."; return; }
     if (!file.size || file.size > 3 * 1024 * 1024) { result.textContent = "Choose a nonempty file under 3 MiB."; return; }
     button.disabled = true;
     result.textContent = "Analyzing…";
@@ -47,7 +54,7 @@ export default `<!doctype html>
       });
       const response = await fetch("/inspect", {
         method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
-        body:JSON.stringify({object,media,mime,stream:true}), cache:"no-store"
+        body:JSON.stringify({object,media,mime,provider,stream:true}), cache:"no-store"
       });
       const contentType = response.headers.get("Content-Type") || "";
       if (response.ok && contentType.startsWith("application/x-ndjson")) {

@@ -1,6 +1,6 @@
 # Shiny Vision — laptop and iPhone prototype
 
-One Convex HTTP API, a minimal browser page, an optional Apple Shortcut, and Cohere Command A+ (218B) for JPEG photos and NVIDIA Nemotron 3.5 Super VL 120B-A12B for native MP4 video inference. No database, separate frontend hosting, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
+One Convex HTTP API, a minimal browser page, an optional Apple Shortcut, and a choice of Cohere Command A+ (218B), NVIDIA Nemotron 3.5 Super VL 120B-A12B, and Ministral 3 14B. Auto uses Cohere for JPEG photos and NVIDIA for native MP4 videos. No database, separate frontend hosting, video retention, local AI, or desktop dependency. This is a separate experimental project; do not deploy it into Shiny's existing production backend.
 
 **Endpoint:** https://utmost-mongoose-65.convex.site/inspect
 
@@ -8,7 +8,7 @@ One Convex HTTP API, a minimal browser page, an optional Apple Shortcut, and Coh
 
 ## Laptop
 
-Open the browser page, choose a short MP4 or JPEG (up to 3 MiB), type the object to find, and enter your existing `SHORTCUT_TOKEN`. Press Analyze. The provider API keys remain in Convex. The page uses the same /inspect endpoint as the shortcut and needs no separate frontend server or installation. Browser requests opt in to streaming; only answer text is displayed, with incomplete streams discarded. Apple Shortcuts still receives a complete plain-text response.
+Open the browser page, choose a short MP4 or JPEG (up to 3 MiB), choose a model (or Auto), type the object to find, and enter your existing `SHORTCUT_TOKEN`. Press Analyze. The provider API keys remain in Convex. The page uses the same /inspect endpoint as the shortcut and needs no separate frontend server or installation. Browser requests opt in to streaming; only answer text is displayed, with incomplete streams discarded. Apple Shortcuts still receives a complete plain-text response.
 
 To deploy manually from a laptop without GitHub Actions, clone this repository (or pull the latest main), run `npm ci` and `npm test`, then run `npx convex dev --once` and sign in, selecting the existing Shiny Vision project (not Shiny's other backend). Confirm the project in the dashboard before running `npx convex deploy --dry-run`, then `npx convex deploy` only when the CLI shows the intended production deployment, utmost-mongoose-65. Ensure all required environment variables below are set on production. Once deployed, neither laptop nor iPhone needs to remain online for the cloud server to be available.
 
@@ -17,7 +17,8 @@ To deploy manually from a laptop without GitHub Actions, clone this repository (
 Open the new project in [Convex Dashboard](https://dashboard.convex.dev/). Select its intended deployment (utmost-mongoose-65), then Settings → Environment Variables:
 
 - `NVIDIA_API_KEY`: your existing NVIDIA API key (native MP4).
-- `COHERE_API_KEY`: your Cohere trial API key (JPEG photos). Mistral is not used.
+- `COHERE_API_KEY`: your Cohere trial API key (JPEG photos).
+- `MISTRAL_API_KEY`: optional Mistral API key (JPEG photos, explicit selection only; may incur charges).
 - `SHORTCUT_TOKEN`: a fresh random token generated in your password manager (at least 32 random characters). Save it privately; you will enter it on your iPhone.
 
 Under deployment Settings → Deploy Keys, generate a key specifically for this deployment with **deployment:deploy** permission. Do not share it or paste it into a chat. Add it as a repository Actions secret named `CONVEX_DEPLOY_KEY` in [GitHub settings](https://github.com/peyton150-startup/Shiny-Vison/settings/secrets/actions).
@@ -39,6 +40,7 @@ In Apple Shortcuts, create a shortcut named **Shiny Vision**. Add these actions 
    - Text field `object`: magic variable from Ask for Input.
    - Text field `media`: magic variable from Base64 Encode.
    - Text field `mime`: literal `video/mp4`.
+   - Optional text field `provider`: `auto` (default), `nvidia`, `cohere`, or `mistral`. MP4 only supports auto/NVIDIA.
 6. **Show Result** — input the contents of URL from the prior action.
 
 Keep the shortcut private since its token authorizes model calls. You can add it to your Home Screen. Use Wi-Fi for the first test.
@@ -53,7 +55,7 @@ If the upload exceeds 3 MiB, shorten it or reduce the resolution. If the encoded
 
 If the NVIDIA hosted endpoint rejects native video, duplicate the shortcut for the photo smoke test: select a photo, use **Convert Image** to JPEG instead of Encode Media, and change mime to `image/jpeg`. Keep the remaining actions the same. This uses Cohere Command A+ directly, independently of NVIDIA. Do not infer video support from a successful JPEG test.
 
-Cohere Command A+ supports image input, not native video; future frame sampling can extend it to clips. The NVIDIA model advertises text, image and video support. Thinking is disabled for the initial inventory prototype, and output is capped at 2,048 tokens. Native MP4 request syntax is documented for NIM, but the free hosted endpoint's exact video limits and acceptance remain unverified until the live test. HTTP 429 indicates an upstream rate limit. Cohere trial calls are subject to its current free quota; no automatic provider fallback or paid Mistral calls. No automatic retries or media persistence.
+Cohere Command A+ and Ministral 14B support image input, not native video; future frame sampling can extend it to clips. The NVIDIA model advertises text, image and video support. Thinking is disabled for the initial inventory prototype, and output is capped at 2,048 tokens. Native MP4 request syntax is documented for NIM, but the free hosted endpoint's exact video limits and acceptance remain unverified until the live test. HTTP 429 indicates an upstream rate limit. Cohere trial calls are subject to its current free quota; no automatic provider fallback. Mistral is called only on explicit selection and may incur charges. No automatic retries or media persistence.
 
 ## Development
 

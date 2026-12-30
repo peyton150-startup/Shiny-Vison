@@ -10,12 +10,14 @@ test("browser form serves HTML and calls the existing protected API", async () =
   assert.match(response.headers.get("Content-Type"), /text\/html/);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   const html = await response.text();
-  assert.match(html, /JPEG \(Cohere\) or MP4 \(NVIDIA\)/);
+  assert.match(html, /Ministral 3 14B \(may incur charges\)/);
+  assert.match(html, /Cohere Command A\+ 218B/);
+  assert.match(html, /Nemotron 3\.5 Super VL 120B/);
   assert.doesNotMatch(html, /NVIDIA_API_KEY|COHERE_API_KEY|MISTRAL_API_KEY|test-nvidia-key|test-cohere-key/);
   const button = {disabled:false}, result = {textContent:""};
   const fields = {
     file:{files:[{name:"desk.mp4",type:"video/mp4",size:12}]},
-    object:{value:" pencil "}, token:{value:" test-token "}, result
+    object:{value:" pencil "}, token:{value:" test-token "}, provider:{value:"auto"}, result
   };
   let submit, sent, calls = 0, mode = "stream";
   const form = {querySelector:()=>button,addEventListener:(_,fn)=>{submit=fn;}};
@@ -27,7 +29,7 @@ test("browser form serves HTML and calls the existing protected API", async () =
   await submit({preventDefault(){}});
   assert.equal(sent.url,"/inspect");
   assert.equal(sent.options.headers.Authorization,"Bearer test-token");
-  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"video/mp4",stream:true});
+  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"video/mp4",provider:"auto",stream:true});
   assert.match(result.textContent,/AI observation/);
   assert.equal(button.disabled,false);
   mode = "cut";
@@ -43,8 +45,17 @@ test("browser form serves HTML and calls the existing protected API", async () =
   assert.match(result.textContent,/3 MiB/);
   fields.file.files[0] = {name:"desk.jpg",type:"image/jpeg",size:12};
   mode = "photo";
+  fields.provider.value = "cohere";
   await submit({preventDefault(){}});
-  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"image/jpeg",stream:true});
+  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"image/jpeg",provider:"cohere",stream:true});
   assert.match(result.textContent,/pencil: DETECTED/);
   assert.equal(button.disabled,false);
+  fields.provider.value = "mistral";
+  await submit({preventDefault(){}});
+  assert.equal(JSON.parse(sent.options.body).provider,"mistral");
+  const before = calls;
+  fields.file.files[0] = {name:"desk.mp4",type:"video/mp4",size:12};
+  await submit({preventDefault(){}});
+  assert.equal(calls,before);
+  assert.match(result.textContent,/Choose Nemotron/);
 });
