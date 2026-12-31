@@ -179,6 +179,20 @@ test("Cohere Command A+ photo route", async t => {
     assert.equal(await res.text(),"AI observation (not verified):\npencil: DETECTED");
     assert.equal(sent.stream,false);
     assert.equal(calls,1);
+    assert.match(sent.messages[0].content,/quantity visibly observed/);
+    assert.match(sent.messages[0].content,/do not report a timestamp/);
+  });
+  await t.test("sampled video uses one Cohere image request, precise sampling times and non-additive counts", async () => {
+    const before = calls;
+    for (const frameTimes of [[1,2,3], [1,3,2,4], [1,2,3,61], [1,2,3,"4"], null]) {
+      assert.equal((await call({...photo(),frameTimes})).status,400);
+    }
+    assert.equal((await call({object:"pencil",media:mp4,frameTimes:[1,2,3,4]})).status,400);
+    assert.equal(calls,before);
+    assert.equal((await call({...photo(),frameTimes:[1,3,5,7]})).status,200);
+    assert.equal(calls,before+1);
+    assert.match(sent.messages[0].content,/1, 3, 5, 7 seconds/);
+    assert.match(sent.messages[0].content,/maximum number visible together in a single frame, never sum/);
   });
   await t.test("Cohere rate, auth, model availability, network and incomplete responses fail closed", async () => {
     mode = "rate"; assert.equal((await call(photo())).status,429);

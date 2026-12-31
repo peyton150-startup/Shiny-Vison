@@ -13,48 +13,123 @@ export default `<!doctype html>
   small{color:#546273;font-weight:400}
   button{background:#183a58;color:white;cursor:pointer;border:0;font-weight:600}
   button:disabled{opacity:.6;cursor:wait}
+  .tools{display:flex;gap:8px}.tools button{flex:1;padding:9px;font-size:14px}
   pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:20px 0 0}
 </style>
 <main>
   <h1>Shiny Vision</h1>
   <form method="post">
-    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>MP4 or JPEG, up to 3 MiB</small></label>
+    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>JPEG/native MP4 up to 3 MiB; sampled MP4 up to 50 MiB / 60 seconds</small></label>
     <label>Vision model<select id="provider">
-      <option value="auto">Auto — Cohere photos / Nemotron video</option>
+      <option value="auto">Auto — Cohere photos / sampled video</option>
       <option value="nvidia">Nemotron 3.5 Super VL 120B</option>
       <option value="cohere">Cohere Command A+ 218B</option>
       <option value="mistral">Ministral 3 14B (may incur charges)</option>
-    </select><small>MP4 requires Nemotron. Cohere and Mistral support JPEG only.</small></label>
-    <label>Object to find<input id="object" placeholder="Pencil" maxlength="500" required></label>
+    </select><small>Cohere and Mistral sample four video frames; Nemotron uses native MP4.</small></label>
     <label>Access token<input id="token" type="password" autocomplete="off" required></label>
-    <button>Analyze</button>
+    <label>Saved tools<select id="tools"><option value="">Load or choose a tool…</option></select></label>
+    <label>Objects to find<input id="object" placeholder="Gloves, drill, wrench" maxlength="500" required><small>Separate tool names with commas. Pick saved tools to add them here.</small></label>
+    <div class="tools"><button type="button" id="load-tools">Load tools</button><button type="button" id="save-tools">Save names</button></div>
+    <small id="tools-status" role="status" aria-live="polite"></small>
+    <button id="analyze">Analyze</button>
   </form>
   <pre id="result" role="status" aria-live="polite"></pre>
 </main>
 <script>
   const get = id => document.getElementById(id);
-  const form = document.querySelector("form"), button = form.querySelector("button"), result = get("result");
+  const form = document.querySelector("form"), button = get("analyze"), result = get("result");
+  const names = () => get("object").value.split(",").map(n=>n.trim()).filter(Boolean);
+  const saved = get("tools"), toolStatus = get("tools-status");
+  async function loadTools(save) {
+    const token = get("token").value.trim(), items = save ? names() : [];
+    if (!token || (save && !items.length)) { toolStatus.textContent = "Enter the access token and names to save."; return; }
+    get("load-tools").disabled = get("save-tools").disabled = true;
+    try {
+      const response = await fetch("/tools",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+        body:JSON.stringify({names:items}),cache:"no-store"});
+      if (!response.ok) throw Error("HTTP "+response.status);
+      const list = await response.json();
+      if (token !== get("token").value.trim()) return;
+      saved.replaceChildren(new Option("Choose a saved tool…",""),...list.map(n=>new Option(n,n)));
+      toolStatus.textContent = list.length + " saved tools.";
+    } catch { toolStatus.textContent = "Could not load or save tools. Check the access token and try again."; }
+    finally { get("load-tools").disabled = get("save-tools").disabled = false; }
+  }
+  get("load-tools").onclick = () => loadTools(false);
+  get("save-tools").onclick = () => loadTools(true);
+  saved.onchange = () => {
+    const items = names(), name = saved.value;
+    if (name && !items.some(n=>n.toLowerCase()===name.toLowerCase())) {
+      const value = [...items,name].join(", ");
+      if (value.length <= 500) get("object").value = value;
+      else toolStatus.textContent = "Choose fewer tools for one analysis.";
+    }
+    saved.value = "";
+  };
+  get("token").onchange = () => { saved.replaceChildren(new Option("Load or choose a tool…","")); toolStatus.textContent = ""; };
+  const asBase64 = file => new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = reader.onabort = reject;
+    reader.readAsDataURL(file);
+  });
+  function videoEvent(video,event,action) {
+    return new Promise((resolve,reject) => {
+      const finish = error => { clearTimeout(timer);video["on"+event]=video.onerror=null;error ? reject(error) : resolve(); };
+      const timer = setTimeout(()=>finish(Error("Video timed out")),15000);
+      video["on"+event] = ()=>finish();
+      video.onerror = ()=>finish(Error("Video decode failed"));
+      try { action(); } catch(error) { finish(error); }
+    });
+  }
+  async function sampleVideo(file) {
+    const video = document.createElement("video"), url = URL.createObjectURL(file);
+    video.preload = "auto"; video.muted = true; video.playsInline = true;
+    try {
+      await videoEvent(video,"loadedmetadata",()=>{video.src=url;});
+      if (!Number.isFinite(video.duration) || video.duration < .2 || video.duration > 60 || !video.videoWidth || !video.videoHeight)
+        throw Error("Use a 0.2–60 second MP4");
+      const scale = Math.min(1,640/video.videoWidth,640/video.videoHeight);
+      const w = Math.max(1,Math.round(video.videoWidth*scale)), h = Math.max(1,Math.round(video.videoHeight*scale));
+      const canvas = document.createElement("canvas"), frameTimes = [];
+      canvas.width = 2*w; canvas.height = 2*(h+30);
+      const ctx = canvas.getContext("2d");
+      ctx.font = "18px sans-serif";
+      for (let i=0;i<4;i++) {
+        await videoEvent(video,"seeked",()=>{video.currentTime=video.duration*(i+.5)/4;});
+        const time = Number(video.currentTime.toFixed(2)), x = (i%2)*w, y = Math.floor(i/2)*(h+30);
+        frameTimes.push(time);
+        ctx.fillStyle = "#000";ctx.fillRect(x,y,w,h+30);
+        ctx.drawImage(video,x,y+30,w,h);
+        ctx.fillStyle = "#fff";ctx.fillText("Frame "+(i+1)+" | "+time+"s",x+4,y+21);
+      }
+      return {media:canvas.toDataURL("image/jpeg",.8).split(",")[1],frameTimes};
+    } finally { video.removeAttribute("src");video.load();URL.revokeObjectURL(url); }
+  }
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (button.disabled) return;
     const file = get("file").files[0], object = get("object").value.trim(), token = get("token").value.trim(), provider = get("provider").value;
     if (!file || !object || !token) { result.textContent = "Choose a file and enter an object and access token."; return; }
-    const mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
+    let mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
     if (!["video/mp4","image/jpeg"].includes(mime)) { result.textContent = "Use an MP4 video or JPEG photo."; return; }
-    if (mime === "video/mp4" && ["cohere","mistral"].includes(provider)) { result.textContent = "Choose Nemotron for MP4, or upload a JPEG."; return; }
-    if (!file.size || file.size > 3 * 1024 * 1024) { result.textContent = "Choose a nonempty file under 3 MiB."; return; }
+    const sampled = mime === "video/mp4" && provider !== "nvidia";
+    const limit = sampled ? 50 : 3;
+    if (!file.size || file.size > limit * 1024 * 1024) { result.textContent = "Choose a nonempty file under "+limit+" MiB."; return; }
     button.disabled = true;
     result.textContent = "Analyzing…";
     try {
-      const media = await new Promise((resolve,reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result.split(",")[1]);
-        reader.onerror = reader.onabort = reject;
-        reader.readAsDataURL(file);
-      });
+      let media, frameTimes;
+      if (sampled) {
+        result.textContent = "Sampling four video frames…";
+        try { ({media,frameTimes} = await sampleVideo(file)); }
+        catch { result.textContent = "Could not sample video. Try an H.264 MP4, 0.2–60 seconds."; return; }
+        mime = "image/jpeg";
+      } else media = await asBase64(file);
+      const coverage = frameTimes ? "Sampled frames: "+frameTimes.join(", ")+" seconds.\\n" : "";
       const response = await fetch("/inspect", {
         method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
-        body:JSON.stringify({object,media,mime,provider,stream:true}), cache:"no-store"
+        body:JSON.stringify({object,media,mime,provider,stream:true,frameTimes}), cache:"no-store"
       });
       const contentType = response.headers.get("Content-Type") || "";
       if (response.ok && contentType.startsWith("application/x-ndjson")) {
@@ -72,20 +147,20 @@ export default `<!doctype html>
               if (event.error) throw Error("Incomplete");
               if (typeof event.text === "string") {
                 output += event.text;
-                result.textContent = "AI observation (streaming; not verified):\\n" + output;
+                result.textContent = coverage + "AI observation (streaming; not verified):\\n" + output;
               }
               if (event.done === true) { complete = true; break; }
             }
             if (done) break;
           }
           if (!complete || !output.trim()) throw Error("Incomplete");
-          result.textContent = "AI observation (not verified):\\n" + output;
+          result.textContent = coverage + "AI observation (not verified):\\n" + output;
         } catch { result.textContent = "Incomplete model response. Try again."; }
         finally { await reader.cancel().catch(() => {}); }
         return;
       }
       const plain = contentType.startsWith("text/plain");
-      result.textContent = (response.ok && plain ? "" : "HTTP "+response.status+": ") +
+      result.textContent = (response.ok && plain ? coverage : "HTTP "+response.status+": ") +
         (plain ? await response.text() : "Unexpected server response. Check Convex logs.");
     } catch { result.textContent = "Could not complete the request. Try again."; }
     finally { button.disabled = false; }
