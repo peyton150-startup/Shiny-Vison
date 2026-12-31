@@ -144,7 +144,7 @@ test("Cohere Command A+ photo route", async t => {
     assert.equal(options.headers.Authorization,"Bearer test-cohere-key");
     sent = JSON.parse(options.body);
     assert.equal(sent.model,"command-a-plus-05-2026");
-    assert.deepEqual(sent.thinking,{type:"disabled"});
+    assert.equal(Object.hasOwn(sent,"thinking"),false);
     assert.equal(sent.chat_template_kwargs,undefined);
     assert.equal(sent.messages[1].content[1].image_url.url,"data:image/jpeg;base64,"+jpeg);
     if (mode === "validation") return Response.json({message:reason},{status:400});
