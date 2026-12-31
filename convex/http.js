@@ -176,6 +176,24 @@ http.route({
       if (response.status === 429) return reply(provider + " rate limit. Try again later.", 429);
       // 424 identifies an upstream dependency failure without triggering the gateway's branded 502 page.
       if (!response.ok) {
+        if (cohere && (response.status === 400 || response.status === 422)) {
+          // Classify only known validation issues; never return raw upstream content or media.
+          const failure = await response.json().catch(() => null);
+          const message = typeof failure?.message === "string" ? failure.message :
+            typeof failure?.error?.message === "string" ? failure.error.message : "";
+          const detail =
+            /production key|trial key|quota|rate limit|billing|payment|subscription/i.test(message) ? "Account or trial-access restriction." :
+            /thinking|reasoning|token_budget/i.test(message) ? "Thinking or reasoning option rejected." :
+            /(?:image|vision|multimodal).*(?:not supported|unsupported|not available)|(?:not supported|unsupported|does not support).*(?:image|vision|multimodal)/i.test(message) ? "Image input or vision is not supported by this endpoint or model configuration." :
+            /image|base64|jpeg|media|pixel|resolution/i.test(message) ? "Image format, dimensions, or encoding rejected." :
+            /max_tokens|token limit|too many tokens|context length/i.test(message) ? "Token or context limit rejected." :
+            /\bstream(?:ing)?\b/i.test(message) ? "Streaming option rejected." :
+            /model|deployment/i.test(message) ? "Model selection or access rejected." :
+            /messages|content|system|role|parameter|temperature|validation|schema/i.test(message) ? "Message or request parameter validation failed." :
+            "Unclassified request validation failure.";
+          console.warn("Inspect: Cohere validation failure: " + detail);
+          return reply("Cohere rejected the request (HTTP " + response.status + "). " + detail, 424);
+        }
         if (provider === "NVIDIA" && response.status === 503 && response.headers.get("Content-Type")?.includes("application/json")) {
           const failure = await response.json().catch(() => null);
           if (failure?.error?.message === "content safety screening is temporarily unavailable") {

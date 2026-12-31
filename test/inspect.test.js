@@ -132,7 +132,7 @@ test("Cohere Command A+ photo route", async t => {
   process.env.COHERE_API_KEY = "test-cohere-key";
   delete process.env.NVIDIA_API_KEY;
   const photo = (stream = false) => ({object:"pencil",media:jpeg,mime:"image/jpeg",stream});
-  let calls = 0, sent, mode = "ok";
+  let calls = 0, sent, mode = "ok", reason;
   const sse = (...events) => new Response(events.map(event => "event: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n").join(""),
     {headers:{"Content-Type":"text/event-stream"}});
   const start = (index,type="text")=>({type:"content-start",index,delta:{message:{content:{type,text:""}}}});
@@ -147,6 +147,7 @@ test("Cohere Command A+ photo route", async t => {
     assert.deepEqual(sent.thinking,{type:"disabled"});
     assert.equal(sent.chat_template_kwargs,undefined);
     assert.equal(sent.messages[1].content[1].image_url.url,"data:image/jpeg;base64,"+jpeg);
+    if (mode === "validation") return Response.json({message:reason},{status:400});
     if (mode === "rate") return new Response("",{status:429});
     if (mode === "auth") return new Response("secret provider detail",{status:403});
     if (mode === "missing") return new Response("secret provider detail",{status:404});
@@ -187,6 +188,25 @@ test("Cohere Command A+ photo route", async t => {
     mode = "error"; const failed = await call(photo()); assert.equal(failed.status,424); assert.doesNotMatch(await failed.text(),/test-cohere-key/);
     mode = "truncated"; assert.equal((await call(photo())).status,424);
     mode = "empty"; assert.equal((await call(photo())).status,424);
+  });
+  await t.test("Cohere validation errors retain classification but never expose upstream content", async () => {
+    mode = "validation";
+    for (const [message, expected] of [
+      ["model does not support image input","Image input or vision is not supported"],
+      ["invalid base64 jpg","Image format, dimensions, or encoding rejected"],
+      ["thinking cannot be disabled","Thinking or reasoning option rejected"],
+      ["Please create a production key","Account or trial-access restriction"],
+      ["private unsolicited upstream detail","Unclassified request validation failure"]
+    ]) {
+      reason = message + " test-cohere-key " + jpeg;
+      const res = await call(photo());
+      const body = await res.text();
+      assert.equal(res.status,424);
+      assert.ok(body.includes(expected));
+      assert.ok(!body.includes("test-cohere-key"));
+      assert.ok(!body.includes(jpeg));
+      assert.ok(!body.includes("private unsolicited upstream detail"));
+    }
   });
   await t.test("native Cohere streaming emits only answer text with an explicit completion", async () => {
     mode = "stream";
