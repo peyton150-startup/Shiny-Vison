@@ -18,20 +18,28 @@ test("browser form serves HTML and calls the existing protected API", async () =
   const button = {disabled:false}, result = {textContent:""};
   const fields = {
     file:{files:[{name:"desk.mp4",type:"video/mp4",size:12}]},
-    object:{value:" pencil "}, token:{value:" test-token "}, provider:{value:"nvidia"}, result, analyze:button, tools:{value:"",replaceChildren(...options){this.options=options;}}, "load-tools":{}, "save-tools":{}, "tools-status":{}
+    object:{value:" pencil "}, token:{value:" test-token "}, provider:{value:"nvidia"}, audio:{checked:false}, result, analyze:button, tools:{value:"",replaceChildren(...options){this.options=options;}}, "load-tools":{}, "save-tools":{}, "tools-status":{}
   };
   let submit, sent, calls = 0, mode = "stream", draws = 0, revoked = 0, decodeError = false;
   const video = {duration:8,videoWidth:1280,videoHeight:720,removeAttribute(){},load(){},
     set src(value){queueMicrotask(()=>decodeError?this.onerror():this.onloadedmetadata());},
     set currentTime(value){this.time=value;queueMicrotask(()=>this.onseeked());},get currentTime(){return this.time;}};
   const canvas = {getContext:()=>({drawImage(){draws++;},fillRect(){},fillText(){}}),toDataURL:()=>"data:image/jpeg;base64,AAAA"};
-  let stored = [];
+  let stored = [], audioCalls=0, audioMode="ok", wav;
   const form = {querySelector:()=>button,addEventListener:(_,fn)=>{submit=fn;}};
   vm.runInNewContext(html.match(/<script>([\s\S]+)<\/script>/)[1], {
-    document:{getElementById:id=>fields[id],querySelector:()=>form,createElement:tag=>tag==="video"?video:canvas}, TextDecoder,
+    document:{getElementById:id=>fields[id],querySelector:()=>form,createElement:tag=>tag==="video"?video:canvas}, TextDecoder, Blob, AbortController,
+    OfflineAudioContext:class {
+      constructor(channels,length,rate){assert.equal(rate,16000);}
+      async decodeAudioData(){if(audioMode==="decode")throw Error("unsupported input");return {length:3,sampleRate:16000,numberOfChannels:2,getChannelData:()=>new Float32Array([-.5,0,.5])};}
+    },
     Option:class {constructor(text,value){this.text=text;this.value=value;}}, URL:{createObjectURL:()=>"blob:test",revokeObjectURL(){revoked++;}},setTimeout,clearTimeout,
-    FileReader:class {readAsDataURL(){this.result="data:"+fields.file.files[0].type+";base64,AAAA";this.onload();}},
-    fetch:async (url,options)=>{if(url==="/tools"){assert.equal(options.headers.Authorization,"Bearer test-token");stored=[...new Set([...stored,...JSON.parse(options.body).names])];return Response.json(stored);}calls++;sent={url,options};return mode === "photo" ? new Response("AI observation (not verified):\npencil: DETECTED",{headers:{"Content-Type":"text/plain; charset=utf-8"}}) : mode === "gateway" ? new Response("<html>Bad gateway</html>", {status:502, headers:{"Content-Type":"text/html"}}) : new Response(JSON.stringify({text:"pencil: DETECTED"})+"\n"+(mode === "cut" ? "" : JSON.stringify({done:true})+"\n"),{headers:{"Content-Type":"application/x-ndjson"}});}
+    FileReader:class {async readAsDataURL(file){this.result=file instanceof Blob?"data:"+file.type+";base64,"+Buffer.from(await file.arrayBuffer()).toString("base64"):"data:"+fields.file.files[0].type+";base64,AAAA";this.onload();}},
+    fetch:async (url,options)=>{if(url==="/transcribe"){
+      audioCalls++;assert.equal(options.headers.Authorization,"Bearer test-token");
+      wav=Buffer.from(JSON.parse(options.body).audio,"base64");
+      return new Response(audioMode==="silent"?"[NO SPEECH]":audioMode==="reject"?"provider rejected":"I gave a screwdriver to another technician.",{status:audioMode==="reject"?424:200});
+    }if(url==="/tools"){assert.equal(options.headers.Authorization,"Bearer test-token");stored=[...new Set([...stored,...JSON.parse(options.body).names])];return Response.json(stored);}calls++;sent={url,options};return mode === "photo" ? new Response("AI observation (not verified):\npencil: DETECTED",{headers:{"Content-Type":"text/plain; charset=utf-8"}}) : mode === "gateway" ? new Response("<html>Bad gateway</html>", {status:502, headers:{"Content-Type":"text/html"}}) : new Response(JSON.stringify({text:"pencil: DETECTED"})+"\n"+(mode === "cut" ? "" : JSON.stringify({done:true})+"\n"),{headers:{"Content-Type":"application/x-ndjson"}});}
   });
   await submit({preventDefault(){}});
   assert.equal(sent.url,"/inspect");
@@ -80,6 +88,32 @@ test("browser form serves HTML and calls the existing protected API", async () =
   assert.equal(button.disabled,false);
   assert.match(result.textContent,/Could not sample video/);
   assert.equal(revoked,3);
+  decodeError=false;
+  fields.file.files[0].arrayBuffer=async()=>new ArrayBuffer(12);
+  fields.audio.checked=true;
+  await submit({preventDefault(){}});
+  assert.equal(audioCalls,1);
+  assert.equal(wav.toString("ascii",0,4),"RIFF");
+  assert.equal(wav.toString("ascii",8,16),"WAVEfmt ");
+  assert.equal(wav.readUInt32LE(24),16000);
+  assert.equal(wav.readUInt16LE(22),1);
+  assert.equal(wav.readUInt16LE(34),16);
+  assert.equal(wav.readInt16LE(44),-16384);
+  assert.equal(JSON.parse(sent.options.body).transcript,"I gave a screwdriver to another technician.");
+  assert.match(result.textContent,/Transcript \(not verified\): I gave a screwdriver/);
+  for(const failure of ["silent","reject","decode"]){
+    audioMode=failure;
+    await submit({preventDefault(){}});
+    assert.equal(JSON.parse(sent.options.body).transcript,undefined);
+    assert.match(result.textContent,/vision only/);
+    assert.match(result.textContent,/pencil: DETECTED/);
+    assert.equal(button.disabled,false);
+  }
+  const beforePhoto=audioCalls;
+  fields.file.files[0]={name:"desk.jpg",type:"image/jpeg",size:12};
+  await submit({preventDefault(){}});
+  assert.equal(audioCalls,beforePhoto);
+  assert.equal(JSON.parse(sent.options.body).transcript,undefined);
   fields.object.value="Drill, gloves";
   await fields["save-tools"].onclick();
   assert.deepEqual(stored,["Drill","gloves"]);

@@ -13,6 +13,7 @@ export default `<!doctype html>
   small{color:#546273;font-weight:400}
   button{background:#183a58;color:white;cursor:pointer;border:0;font-weight:600}
   button:disabled{opacity:.6;cursor:wait}
+  input[type=checkbox]{display:inline;width:auto;margin:0 8px 0 0}
   .tools{display:flex;gap:8px}.tools button{flex:1;padding:9px;font-size:14px}
   pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:20px 0 0}
 </style>
@@ -26,6 +27,7 @@ export default `<!doctype html>
       <option value="cohere">Cohere Command A+ 218B</option>
       <option value="mistral">Ministral 3 14B (may incur charges)</option>
     </select><small>Cohere and Mistral sample four video frames; Nemotron uses native MP4.</small></label>
+    <label><input id="audio" type="checkbox" checked>Include MP4 speech (Cohere / Auto)<small> Audio goes to NVIDIA Omni; the transcript and frames go to Cohere. English only.</small></label>
     <label>Access token<input id="token" type="password" autocomplete="off" required></label>
     <label>Saved tools<select id="tools"><option value="">Load or choose a tool…</option></select></label>
     <label>Objects to find<input id="object" placeholder="Gloves, drill, wrench" maxlength="500" required><small>Separate tool names with commas. Pick saved tools to add them here.</small></label>
@@ -106,6 +108,21 @@ export default `<!doctype html>
       return {media:canvas.toDataURL("image/jpeg",.8).split(",")[1],frameTimes};
     } finally { video.removeAttribute("src");video.load();URL.revokeObjectURL(url); }
   }
+  async function audioWav(file) {
+    const b = await new OfflineAudioContext(1,1,16000).decodeAudioData(await file.arrayBuffer());
+    if (!b.length || b.length > 960000 || b.sampleRate !== 16000) throw Error("Invalid audio duration");
+    const wav = new ArrayBuffer(44+2*b.length), v = new DataView(wav);
+    const str=(offset,text)=>{for(let i=0;i<text.length;i++)v.setUint8(offset+i,text.charCodeAt(i));};
+    str(0,"RIFF");v.setUint32(4,wav.byteLength-8,true);str(8,"WAVEfmt ");v.setUint32(16,16,true);
+    v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,16000,true);v.setUint32(28,32000,true);
+    v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,"data");v.setUint32(40,2*b.length,true);
+    const channels=Array.from({length:b.numberOfChannels},(_,i)=>b.getChannelData(i));
+    for(let i=0;i<b.length;i++){
+      const x=Math.max(-1,Math.min(1,channels.reduce((sum,c)=>sum+c[i],0)/channels.length));
+      v.setInt16(44+2*i,Math.round(x*(x<0?32768:32767)),true);
+    }
+    return asBase64(new Blob([wav],{type:"audio/wav"}));
+  }
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (button.disabled) return;
@@ -119,23 +136,42 @@ export default `<!doctype html>
     button.disabled = true;
     result.textContent = "Analyzing…";
     try {
-      let media, frameTimes;
+      let media, frameTimes, transcript, audioNote = "";
       if (sampled) {
         result.textContent = "Sampling four video frames…";
         try { ({media,frameTimes} = await sampleVideo(file)); }
         catch { result.textContent = "Could not sample video. Try an H.264 MP4, 0.2–60 seconds."; return; }
         mime = "image/jpeg";
       } else media = await asBase64(file);
-      const coverage = frameTimes ? "Sampled frames: "+frameTimes.join(", ")+" seconds.\\n" : "";
+      if (sampled && (provider === "auto" || provider === "cohere") && get("audio").checked) {
+        result.textContent = "Extracting audio…";
+        try {
+          const audio = await audioWav(file);
+          result.textContent = "Transcribing audio with NVIDIA Omni…";
+          const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),90000);
+          try {
+            const speech = await fetch("/transcribe",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+              body:JSON.stringify({audio}),cache:"no-store",signal:controller.signal});
+            if (!speech.ok) audioNote = "Audio transcription unavailable (HTTP "+speech.status+"); vision only.";
+            else {
+              const text = (await speech.text()).trim();
+              if (text && text !== "[NO SPEECH]") { transcript=text; audioNote="Transcript (not verified): "+text; }
+              else audioNote="No intelligible speech reported; vision only.";
+            }
+          } finally { clearTimeout(timer); }
+        } catch { audioNote="Audio could not be decoded or transcribed; vision only."; }
+      }
+      const coverage = (frameTimes ? "Sampled frames: "+frameTimes.join(", ")+" seconds.\\n" : "") + (audioNote ? audioNote+"\\n\\n" : "");
+      result.textContent = coverage + "Analyzing visual evidence…";
       const response = await fetch("/inspect", {
         method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
-        body:JSON.stringify({object,media,mime,provider,stream:true,frameTimes}), cache:"no-store"
+        body:JSON.stringify({object,media,mime,provider,stream:true,frameTimes,transcript}), cache:"no-store"
       });
       const contentType = response.headers.get("Content-Type") || "";
       if (response.ok && contentType.startsWith("application/x-ndjson")) {
         const reader = response.body.getReader(), decoder = new TextDecoder();
         let pending = "", output = "", complete = false;
-        result.textContent = "Waiting for the model to generate an answer…";
+        result.textContent = coverage + "Waiting for the model to generate an answer…";
         try {
           while (!complete) {
             const {done,value} = await reader.read();
@@ -155,12 +191,12 @@ export default `<!doctype html>
           }
           if (!complete || !output.trim()) throw Error("Incomplete");
           result.textContent = coverage + "AI observation (not verified):\\n" + output;
-        } catch { result.textContent = "Incomplete model response. Try again."; }
+        } catch { result.textContent = coverage + "Incomplete model response. Try again."; }
         finally { await reader.cancel().catch(() => {}); }
         return;
       }
       const plain = contentType.startsWith("text/plain");
-      result.textContent = (response.ok && plain ? coverage : "HTTP "+response.status+": ") +
+      result.textContent = coverage + (response.ok && plain ? "" : "HTTP "+response.status+": ") +
         (plain ? await response.text() : "Unexpected server response. Check Convex logs.");
     } catch { result.textContent = "Could not complete the request. Try again."; }
     finally { button.disabled = false; }
