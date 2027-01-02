@@ -84,13 +84,14 @@ export default `<!doctype html>
       try { action(); } catch(error) { finish(error); }
     });
   }
-  async function sampleVideo(file) {
+  async function sampleVideo(file, startAudio) {
     const video = document.createElement("video"), url = URL.createObjectURL(file);
     video.preload = "auto"; video.muted = true; video.playsInline = true;
     try {
       await videoEvent(video,"loadedmetadata",()=>{video.src=url;});
       if (!Number.isFinite(video.duration) || video.duration < .2 || video.duration > 60 || !video.videoWidth || !video.videoHeight)
         throw Error("Use a 0.2–60 second MP4");
+      startAudio();
       const scale = Math.min(1,640/video.videoWidth,640/video.videoHeight);
       const w = Math.max(1,Math.round(video.videoWidth*scale)), h = Math.max(1,Math.round(video.videoHeight*scale));
       const canvas = document.createElement("canvas"), frameTimes = [];
@@ -137,17 +138,12 @@ export default `<!doctype html>
     result.textContent = "Analyzing…";
     try {
       let media, frameTimes, transcript, audioNote = "";
-      if (sampled) {
-        result.textContent = "Sampling four video frames…";
-        try { ({media,frameTimes} = await sampleVideo(file)); }
-        catch { result.textContent = "Could not sample video. Try an H.264 MP4, 0.2–60 seconds."; return; }
-        mime = "image/jpeg";
-      } else media = await asBase64(file);
-      if (sampled && (provider === "auto" || provider === "cohere") && get("audio").checked) {
-        result.textContent = "Extracting audio…";
+      const transcribe = async () => {
+        if (!(provider === "auto" || provider === "cohere") || !get("audio").checked) return;
+        result.textContent = "Sampling frames and extracting audio…";
         try {
           const audio = await audioWav(file);
-          result.textContent = "Transcribing audio with NVIDIA Omni…";
+          result.textContent = "Transcribing audio with NVIDIA Omni (frame sampling runs in parallel)…";
           const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),90000);
           try {
             const speech = await fetch("/transcribe",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
@@ -160,7 +156,15 @@ export default `<!doctype html>
             }
           } finally { clearTimeout(timer); }
         } catch { audioNote="Audio could not be decoded or transcribed; vision only."; }
-      }
+      };
+      if (sampled) {
+        result.textContent = "Sampling four video frames…";
+        let speech;
+        try { ({media,frameTimes} = await sampleVideo(file,()=>{speech=transcribe();})); }
+        catch { await speech; result.textContent = "Could not sample video. Try an H.264 MP4, 0.2–60 seconds."; return; }
+        await speech;
+        mime = "image/jpeg";
+      } else media = await asBase64(file);
       const coverage = (frameTimes ? "Sampled frames: "+frameTimes.join(", ")+" seconds.\\n" : "") + (audioNote ? audioNote+"\\n\\n" : "");
       result.textContent = coverage + "Analyzing visual evidence…";
       const response = await fetch("/inspect", {

@@ -20,12 +20,12 @@ test("browser form serves HTML and calls the existing protected API", async () =
     file:{files:[{name:"desk.mp4",type:"video/mp4",size:12}]},
     object:{value:" pencil "}, token:{value:" test-token "}, provider:{value:"nvidia"}, audio:{checked:false}, result, analyze:button, tools:{value:"",replaceChildren(...options){this.options=options;}}, "load-tools":{}, "save-tools":{}, "tools-status":{}
   };
-  let submit, sent, calls = 0, mode = "stream", draws = 0, revoked = 0, decodeError = false;
+  let submit, sent, calls = 0, mode = "stream", draws = 0, revoked = 0, decodeError = false, holdSeek = false, heldSeek;
   const video = {duration:8,videoWidth:1280,videoHeight:720,removeAttribute(){},load(){},
     set src(value){queueMicrotask(()=>decodeError?this.onerror():this.onloadedmetadata());},
-    set currentTime(value){this.time=value;queueMicrotask(()=>this.onseeked());},get currentTime(){return this.time;}};
+    set currentTime(value){this.time=value;const resume=()=>queueMicrotask(()=>this.onseeked());if(holdSeek){holdSeek=false;heldSeek=resume;}else resume();},get currentTime(){return this.time;}};
   const canvas = {getContext:()=>({drawImage(){draws++;},fillRect(){},fillText(){}}),toDataURL:()=>"data:image/jpeg;base64,AAAA"};
-  let stored = [], audioCalls=0, audioMode="ok", wav;
+  let stored = [], audioCalls=0, audioMode="ok", wav, audioWait;
   const form = {querySelector:()=>button,addEventListener:(_,fn)=>{submit=fn;}};
   vm.runInNewContext(html.match(/<script>([\s\S]+)<\/script>/)[1], {
     document:{getElementById:id=>fields[id],querySelector:()=>form,createElement:tag=>tag==="video"?video:canvas}, TextDecoder, Blob, AbortController,
@@ -38,6 +38,7 @@ test("browser form serves HTML and calls the existing protected API", async () =
     fetch:async (url,options)=>{if(url==="/transcribe"){
       audioCalls++;assert.equal(options.headers.Authorization,"Bearer test-token");
       wav=Buffer.from(JSON.parse(options.body).audio,"base64");
+      await audioWait;
       return new Response(audioMode==="silent"?"[NO SPEECH]":audioMode==="reject"?"provider rejected":"I gave a screwdriver to another technician.",{status:audioMode==="reject"?424:200});
     }if(url==="/tools"){assert.equal(options.headers.Authorization,"Bearer test-token");stored=[...new Set([...stored,...JSON.parse(options.body).names])];return Response.json(stored);}calls++;sent={url,options};return mode === "photo" ? new Response("AI observation (not verified):\npencil: DETECTED",{headers:{"Content-Type":"text/plain; charset=utf-8"}}) : mode === "gateway" ? new Response("<html>Bad gateway</html>", {status:502, headers:{"Content-Type":"text/html"}}) : new Response(JSON.stringify({text:"pencil: DETECTED"})+"\n"+(mode === "cut" ? "" : JSON.stringify({done:true})+"\n"),{headers:{"Content-Type":"application/x-ndjson"}});}
   });
@@ -91,7 +92,26 @@ test("browser form serves HTML and calls the existing protected API", async () =
   decodeError=false;
   fields.file.files[0].arrayBuffer=async()=>new ArrayBuffer(12);
   fields.audio.checked=true;
-  await submit({preventDefault(){}});
+  // Keep the first frame seek pending until Omni has started; then let the
+  // frames complete while Omni is pending. Cohere must wait for both.
+  const beforeParallel=calls, beforeDraws=draws;
+  let releaseAudio;
+  audioWait=new Promise(resolve=>{releaseAudio=resolve;});
+  holdSeek=true;
+  const parallel=submit({preventDefault(){}});
+  try {
+    await new Promise(setImmediate);
+    assert.equal(audioCalls,1);
+    assert.equal(draws,beforeDraws);
+    assert.equal(calls,beforeParallel);
+    heldSeek(); heldSeek=null;
+    await new Promise(setImmediate);
+    assert.equal(draws,beforeDraws+4);
+    assert.equal(calls,beforeParallel);
+  } finally {
+    heldSeek?.(); releaseAudio(); await parallel; audioWait=null;
+  }
+  assert.equal(calls,beforeParallel+1);
   assert.equal(audioCalls,1);
   assert.equal(wav.toString("ascii",0,4),"RIFF");
   assert.equal(wav.toString("ascii",8,16),"WAVEfmt ");
@@ -101,6 +121,14 @@ test("browser form serves HTML and calls the existing protected API", async () =
   assert.equal(wav.readInt16LE(44),-16384);
   assert.equal(JSON.parse(sent.options.body).transcript,"I gave a screwdriver to another technician.");
   assert.match(result.textContent,/Transcript \(not verified\): I gave a screwdriver/);
+  // Invalid video metadata still prevents either provider request.
+  const beforeInvalid=calls, beforeInvalidAudio=audioCalls;
+  video.duration=61;
+  await submit({preventDefault(){}});
+  assert.equal(calls,beforeInvalid);
+  assert.equal(audioCalls,beforeInvalidAudio);
+  assert.match(result.textContent,/Could not sample video/);
+  video.duration=8;
   for(const failure of ["silent","reject","decode"]){
     audioMode=failure;
     await submit({preventDefault(){}});
