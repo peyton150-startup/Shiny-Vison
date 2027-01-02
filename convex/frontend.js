@@ -20,14 +20,14 @@ export default `<!doctype html>
 <main>
   <h1>Shiny Vision</h1>
   <form method="post">
-    <label>Video or photo<input id="file" type="file" accept="video/mp4,image/jpeg,.m4v,.jpg,.jpeg" required><small>JPEG/native MP4 up to 3 MiB; sampled MP4 up to 50 MiB / 60 seconds</small></label>
+    <label>Video or photo<input id="file" type="file" accept="video/mp4,video/quicktime,image/jpeg,.mp4,.mov,.m4v,.jpg,.jpeg" required><small>JPEG/native MP4 up to 3 MiB; sampled MP4/MOV up to 50 MiB / 60 seconds</small></label>
     <label>Vision model<select id="provider">
       <option value="auto">Auto — Cohere photos / sampled video</option>
       <option value="nvidia">Nemotron 3.5 Super VL 120B</option>
       <option value="cohere">Cohere Command A+ 218B</option>
       <option value="mistral">Ministral 3 14B (may incur charges)</option>
     </select><small>Cohere and Mistral sample four video frames; Nemotron uses native MP4.</small></label>
-    <label><input id="audio" type="checkbox" checked>Include MP4 speech (Cohere / Auto)<small> Audio goes to NVIDIA Omni; the transcript and frames go to Cohere. English only.</small></label>
+    <label><input id="audio" type="checkbox" checked>Include video speech (Cohere / Auto)<small> Audio goes to NVIDIA Omni; the transcript and frames go to Cohere. English only.</small></label>
     <label>Access token<input id="token" type="password" autocomplete="off" required></label>
     <label>Saved tools<select id="tools"><option value="">Load or choose a tool…</option></select></label>
     <label>Objects to find<input id="object" placeholder="Gloves, drill, wrench" maxlength="500" required><small>Separate tool names with commas. Pick saved tools to add them here.</small></label>
@@ -90,7 +90,7 @@ export default `<!doctype html>
     try {
       await videoEvent(video,"loadedmetadata",()=>{video.src=url;});
       if (!Number.isFinite(video.duration) || video.duration < .2 || video.duration > 60 || !video.videoWidth || !video.videoHeight)
-        throw Error("Use a 0.2–60 second MP4");
+        throw Error("Use a 0.2–60 second MP4 or MOV");
       startAudio();
       const scale = Math.min(1,640/video.videoWidth,640/video.videoHeight);
       const w = Math.max(1,Math.round(video.videoWidth*scale)), h = Math.max(1,Math.round(video.videoHeight*scale));
@@ -129,9 +129,10 @@ export default `<!doctype html>
     if (button.disabled) return;
     const file = get("file").files[0], object = get("object").value.trim(), token = get("token").value.trim(), provider = get("provider").value;
     if (!file || !object || !token) { result.textContent = "Choose a file and enter an object and access token."; return; }
-    let mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
-    if (!["video/mp4","image/jpeg"].includes(mime)) { result.textContent = "Use an MP4 video or JPEG photo."; return; }
-    const sampled = mime === "video/mp4" && provider !== "nvidia";
+    let mime = /\\.(mp4|m4v)$/i.test(file.name) ? "video/mp4" : /\\.mov$/i.test(file.name) ? "video/quicktime" : /\\.jpe?g$/i.test(file.name) ? "image/jpeg" : file.type;
+    if (!["video/mp4","video/quicktime","image/jpeg"].includes(mime)) { result.textContent = "Use an MP4 or MOV video or JPEG photo."; return; }
+    if (mime === "video/quicktime" && provider === "nvidia") { result.textContent = "For MOV, choose Auto, Cohere or Mistral. Native Nemotron requires MP4."; return; }
+    const sampled = mime !== "image/jpeg" && provider !== "nvidia";
     const limit = sampled ? 50 : 3;
     if (!file.size || file.size > limit * 1024 * 1024) { result.textContent = "Choose a nonempty file under "+limit+" MiB."; return; }
     button.disabled = true;
@@ -161,7 +162,7 @@ export default `<!doctype html>
         result.textContent = "Sampling four video frames…";
         let speech;
         try { ({media,frameTimes} = await sampleVideo(file,()=>{speech=transcribe();})); }
-        catch { await speech; result.textContent = "Could not sample video. Try an H.264 MP4, 0.2–60 seconds."; return; }
+        catch { await speech; result.textContent = "Could not sample video. Try an H.264 MP4 or MOV, 0.2–60 seconds."; return; }
         await speech;
         mime = "image/jpeg";
       } else media = await asBase64(file);

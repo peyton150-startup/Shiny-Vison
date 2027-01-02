@@ -14,6 +14,7 @@ test("browser form serves HTML and calls the existing protected API", async () =
   assert.match(html, /Ministral 3 14B \(may incur charges\)/);
   assert.match(html, /Cohere Command A\+ 218B/);
   assert.match(html, /Nemotron 3\.5 Super VL 120B/);
+  assert.match(html, /accept="[^"]*video\/quicktime[^"]*\.mov/);
   assert.doesNotMatch(html, /NVIDIA_API_KEY|COHERE_API_KEY|MISTRAL_API_KEY|test-nvidia-key|test-cohere-key/);
   const button = {disabled:false}, result = {textContent:""};
   const fields = {
@@ -137,6 +138,20 @@ test("browser form serves HTML and calls the existing protected API", async () =
     assert.match(result.textContent,/pencil: DETECTED/);
     assert.equal(button.disabled,false);
   }
+  // iPhone MOV goes through the same JPEG + WAV pipeline, even if its MIME is missing.
+  audioMode="ok";
+  fields.file.files[0]={name:"IMG_1234.MOV",type:"",size:12,arrayBuffer:async()=>new ArrayBuffer(12)};
+  const beforeMov=calls, beforeMovAudio=audioCalls;
+  await submit({preventDefault(){}});
+  assert.equal(calls,beforeMov+1);
+  assert.equal(audioCalls,beforeMovAudio+1);
+  assert.deepEqual(JSON.parse(sent.options.body),{object:"pencil",media:"AAAA",mime:"image/jpeg",provider:"auto",stream:true,frameTimes:[1,3,5,7],transcript:"I gave a screwdriver to another technician."});
+  fields.provider.value="nvidia";
+  await submit({preventDefault(){}});
+  assert.equal(calls,beforeMov+1);
+  assert.equal(audioCalls,beforeMovAudio+1);
+  assert.match(result.textContent,/Native Nemotron requires MP4/);
+  fields.provider.value="auto";
   const beforePhoto=audioCalls;
   fields.file.files[0]={name:"desk.jpg",type:"image/jpeg",size:12};
   await submit({preventDefault(){}});
